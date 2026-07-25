@@ -391,13 +391,60 @@ impl TwoFactorHandlers {
         Ok(())
     }
 
+    /// Deprecated static shim for [`enroll`](Self::enroll).
+    ///
+    /// # ⚠️ Do not use this in new code
+    ///
+    /// This method calls `Self::new()` internally, which creates a **fresh**
+    /// `InMemoryRateLimiter` on every invocation.  Any failure counters
+    /// accumulated from previous requests are silently discarded — an attacker
+    /// making thousands of enrollment requests per second is **never blocked**
+    /// because every call sees zero prior failures.
+    ///
+    /// Use the instance method [`enroll`](Self::enroll) on a long-lived
+    /// `TwoFactorHandlers` shared via `web::Data<TwoFactorHandlers>` instead.
+    #[deprecated(
+        since = "0.0.0",
+        note = "Creates a fresh rate limiter per call, resetting failure counts. \
+                Use the instance method `enroll()` on a shared TwoFactorHandlers instead."
+    )]
     pub fn enable_two_factor(
         caller: &AuthenticatedUser,
         req: EnableTwoFactorRequest,
     ) -> Result<EnableTwoFactorResponse, ApiError> {
+        #[allow(deprecated)]
         Self::new().enroll(caller, req)
     }
 
+    /// Enroll a user in 2FA.
+    ///
+    /// # Shared-instance requirement
+    ///
+    /// `TwoFactorHandlers` **must** be constructed once per server process and
+    /// shared across requests via `web::Data<TwoFactorHandlers>` (or an
+    /// equivalent shared-state mechanism).  The `InMemoryRateLimiter` embedded
+    /// in the default constructor accumulates failure counts in memory; if a
+    /// new `TwoFactorHandlers` instance is created on every HTTP request the
+    /// limiter state resets to zero on each request and an attacker is never
+    /// blocked.
+    ///
+    /// **Correct actix-web wiring:**
+    /// ```ignore
+    /// let handlers = web::Data::new(TwoFactorHandlers::new_with_defaults());
+    /// App::new()
+    ///     .app_data(handlers.clone())
+    ///     .route("/2fa/enroll", web::post().to(enroll_handler))
+    /// ```
+    ///
+    /// Inside a handler function receive it as `handlers: web::Data<TwoFactorHandlers>`
+    /// and call `handlers.enroll(...)` — never `TwoFactorHandlers::new().enroll(...)`.
+    ///
+    /// # Deprecated static wrapper
+    ///
+    /// [`enable_two_factor`](Self::enable_two_factor) is a deprecated static
+    /// convenience shim that internally calls `Self::new()`, producing a fresh
+    /// rate limiter with zero recorded failures on every call.  Use this
+    /// instance method on a long-lived shared instance instead.
     pub fn enroll(
         &self,
         caller: &AuthenticatedUser,
@@ -634,22 +681,46 @@ impl TwoFactorHandlers {
         Ok(false)
     }
 
+    /// Deprecated static shim for [`recover`](Self::recover).
+    ///
+    /// # ⚠️ Do not use this in new code
+    ///
+    /// Calls `Self::new()` internally — see [`enable_two_factor`](Self::enable_two_factor)
+    /// for the full explanation of why per-call construction defeats rate limiting.
+    #[deprecated(
+        since = "0.0.0",
+        note = "Creates a fresh rate limiter per call, resetting failure counts. \
+                Use the instance method `recover()` on a shared TwoFactorHandlers instead."
+    )]
     pub fn recover_with_backup(
         caller: &AuthenticatedUser,
         req: RecoverWithBackupRequest,
     ) -> Result<RecoverWithBackupResponse, ApiError> {
+        #[allow(deprecated)]
         Self::new().recover(caller, req, None)
     }
 
+    /// Deprecated static shim for [`recover`](Self::recover) with IP address.
+    ///
+    /// # ⚠️ Do not use this in new code
+    ///
+    /// Calls `Self::new()` internally — see [`enable_two_factor`](Self::enable_two_factor)
+    /// for the full explanation of why per-call construction defeats rate limiting.
+    #[deprecated(
+        since = "0.0.0",
+        note = "Creates a fresh rate limiter per call, resetting failure counts. \
+                Use the instance method `recover()` on a shared TwoFactorHandlers instead."
+    )]
     pub fn recover_with_backup_with_ip(
         caller: &AuthenticatedUser,
         req: RecoverWithBackupRequest,
         ip_address: Option<&str>,
     ) -> Result<RecoverWithBackupResponse, ApiError> {
+        #[allow(deprecated)]
         Self::new().recover(caller, req, ip_address)
     }
 
-    pub fn recover(
+    /// Recover account using a backup code.
         &self,
         caller: &AuthenticatedUser,
         req: RecoverWithBackupRequest,
@@ -1390,10 +1461,8 @@ impl MultiTenantHandlers {
         caller.authorize(user_id).map_err(|e| e.to_string())?;
 
         let max_failures = self.store.config.rate_limit_max_failures;
-        let key = TenantRateLimitKey::new(&self.store.config.tenant_id, "verify", user_id);
-        if let RateLimitResult::Blocked {
-            retry_after_secs, ..
-        } = self.limiter.record_failure(key.as_str())
+        let _ = max_failures; // per-tenant config available for custom limiter wiring
+
         let tenant_id = self.store.config.tenant_id.clone();
         let key = format!("verify:{user_id}");
         if let RateLimitResult::Blocked { retry_after_secs, .. } =
@@ -1408,7 +1477,6 @@ impl MultiTenantHandlers {
             )
             .to_string());
         }
-        let _ = max_failures; // per-tenant config available for custom limiter wiring
 
         let data = self.store.get(user_id)?;
         let result = TwoFactorAuth::verify_token_with_config(
@@ -1431,10 +1499,6 @@ impl MultiTenantHandlers {
     ) -> Result<bool, String> {
         caller.authorize(user_id).map_err(|e| e.to_string())?;
 
-        let key = TenantRateLimitKey::new(&self.store.config.tenant_id, "disable", user_id);
-        if let RateLimitResult::Blocked {
-            retry_after_secs, ..
-        } = self.limiter.record_failure(key.as_str())
         let tenant_id = self.store.config.tenant_id.clone();
         let key = format!("disable:{user_id}");
         if let RateLimitResult::Blocked { retry_after_secs, .. } =

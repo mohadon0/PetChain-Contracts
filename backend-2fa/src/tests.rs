@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[allow(deprecated)] // Tests exercise the deprecated static shims for backward-compat coverage.
 mod tests {
     use crate::handlers::{
         clear_two_factor_store_for_tests, get_two_factor_data_for_tests,
